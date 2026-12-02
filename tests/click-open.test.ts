@@ -418,8 +418,10 @@ const runsTool = (run: Array<string>, tool: string): boolean => paneWordsOf(run)
 /** The temporary file a pane's viewer opened: the command's last word. */
 const paneFileOf = (run: Array<string>): string => {
 	const words = paneWordsOf(run);
+	const file = words.at(-1);
+	assert.ok(file, `the pane's command ends in the file it opens: ${paneCommandOf(run)}`);
 
-	return words.at(-1);
+	return file;
 };
 
 /**
@@ -604,6 +606,7 @@ test("pressing e in the mdd pane opens micro on the Bead's description, not vi a
 		const [opened] = calls(mac.logs.micro);
 		assert.ok(opened, "pressing e opens micro");
 		const descriptionFile = opened.at(-1);
+		assert.ok(descriptionFile, "pressing e gives micro a file to open");
 		assert.notEqual(descriptionFile, pageFile, "micro opens a file of its own, not the page mdd draws");
 		assert.ok(
 			descriptionFile.startsWith(`${mac.temp}/`),
