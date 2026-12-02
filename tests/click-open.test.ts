@@ -86,15 +86,15 @@ type Machine = {
 	show: (issue: string, repo: string) => string;
 	click: (url: string, script?: ClickScript) => Promise<{ status: number | null; stdout: string; stderr: string }>;
 	/** The temporary entries the click left in this machine's TMPDIR. */
-	temps: () => string[];
+	temps: () => Array<string>;
 	/** The page mdd was handed, one block per mdd call. */
-	mddPages: () => string[];
+	mddPages: () => Array<string>;
 	/** The page glow was handed, one block per glow call. */
-	glowPages: () => string[];
+	glowPages: () => Array<string>;
 	/** The page micro was handed, one block per micro call. */
-	microPages: () => string[];
+	microPages: () => Array<string>;
 	/** The pager glow was given, one command per glow call. */
-	pagers: () => string[];
+	pagers: () => Array<string>;
 };
 
 /** A stand-in at one edge: it writes down each call's arguments, then answers. */
@@ -129,6 +129,7 @@ const makeMachine = (options: { viewers?: Viewers } = {}): Machine => {
 	// The plugin prepends $HOME/.local/bin, where herdr loads the tools it runs, to PATH.
 	const bin = join(home, ".local", "bin");
 	const temp = join(dir, "tmp");
+
 	const logs: Logs = {
 		herdr: join(dir, "herdr.log"),
 		bd: join(dir, "bd.log"),
@@ -142,6 +143,7 @@ const makeMachine = (options: { viewers?: Viewers } = {}): Machine => {
 		open: join(dir, "open.log"),
 		osascript: join(dir, "osascript.log"),
 	};
+
 	const fixtures = {
 		splits: join(dir, "splits"),
 		bdFails: join(dir, "bd-fails"),
@@ -153,6 +155,7 @@ const makeMachine = (options: { viewers?: Viewers } = {}): Machine => {
 		glowPages: join(dir, "glow-pages"),
 		microPages: join(dir, "micro-pages"),
 	};
+
 	mkdirSync(home, { recursive: true });
 	mkdirSync(bin, { recursive: true });
 	mkdirSync(temp, { recursive: true });
@@ -259,8 +262,14 @@ if [ -f '${fixtures.edit}' ]; then cat '${fixtures.edit}' > "$last"; fi`,
 	}
 
 	const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, TMPDIR: temp };
+
 	// This run may itself be in a herdr pane; the test's own stand-ins are the pane it clicks in.
-	for (const name of Object.keys(env)) if (name.startsWith("HERDR_")) delete env[name];
+	for (const name of Object.keys(env)) {
+		if (name.startsWith("HERDR_")) {
+			delete env[name];
+		}
+	}
+
 	// The pane's editor must be the one the plugin names, not the developer's own $EDITOR.
 	delete env.EDITOR;
 	env.HERDR_PANE_ID = "wA:p1";
@@ -274,28 +283,34 @@ if [ -f '${fixtures.edit}' ]; then cat '${fixtures.edit}' > "$last"; fi`,
 	// The pane inherits a BEADS_DIR for another project; both board.sh and the edit helper must
 	// clear it so bd reads the Bead in the link's project. The bd stand-in fails when it is set.
 	env.BEADS_DIR = join(dir, "another-project");
+
 	const click = (url: string, script: ClickScript = "board.sh") =>
 		new Promise<{ status: number | null; stdout: string; stderr: string }>((resolve) => {
 			const child = spawn("bash", [join(plugin, script)], {
 				cwd: home,
 				env: { ...env, HERDR_PLUGIN_CLICKED_URL: url },
 			});
+
 			let stdout = "";
 			let stderr = "";
 			child.stdout.setEncoding("utf8").on("data", (chunk) => (stdout += chunk));
 			child.stderr.setEncoding("utf8").on("data", (chunk) => (stderr += chunk));
 			child.on("close", (status) => resolve({ status, stdout, stderr }));
 		});
+
 	const project = (name: string) => {
 		const path = join(dir, name);
 		mkdirSync(path, { recursive: true });
+
 		return path;
 	};
+
 	const failBd = () => writeFileSync(fixtures.bdFails, "");
 	const describe = (description: string) => writeFileSync(fixtures.description, JSON.stringify(description));
 	const pressE = () => writeFileSync(fixtures.pressE, "");
 	const editTo = (description: string) => writeFileSync(fixtures.edit, description);
 	const failUpdate = () => writeFileSync(fixtures.updateFails, "");
+
 	// A person's bd has no BEADS_DIR for another project in its environment, so neither has this call.
 	const show = (issue: string, repo: string): string => {
 		const calledWith: NodeJS.ProcessEnv = { ...env };
@@ -303,60 +318,77 @@ if [ -f '${fixtures.edit}' ]; then cat '${fixtures.edit}' > "$last"; fi`,
 		const answer = spawnSync(join(bin, "bd"), ["show", issue, "--json"], { cwd: repo, env: calledWith, encoding: "utf8" });
 		assert.equal(answer.status, 0, `bd show succeeds in the fixture: ${answer.stderr}`);
 		const parsed = JSON.parse(answer.stdout);
+
 		return (Array.isArray(parsed) ? parsed[0] : parsed).description;
 	};
+
 	const temps = () => readdirSync(temp);
 	const blocks = (path: string) => logged(path).split(`${keptMarker}\n`).slice(1);
 	const mddPages = () => blocks(fixtures.mddPages);
 	const glowPages = () => blocks(fixtures.glowPages);
 	const microPages = () => blocks(fixtures.microPages);
 	const pagers = () => logged(logs.pager).split("\n").filter((line) => line !== "");
+
 	return { home, temp, logs, project, failBd, describe, pressE, editTo, failUpdate, show, click, temps, mddPages, glowPages, microPages, pagers };
 };
 
 /** The calls a stand-in was given, one array of arguments per call; a log never written is no calls. */
-const calls = (path: string): string[][] => {
-	const blocks: string[][] = [];
-	let current: string[] | undefined;
+const calls = (path: string): Array<Array<string>> => {
+	const blocks: Array<Array<string>> = [];
+	let current: Array<string> | undefined;
+
 	for (const line of logged(path).split("\n")) {
 		if (line === "---") {
 			current = [];
 			blocks.push(current);
-		} else if (line !== "" && current) current.push(line);
+		} else if (line !== "" && current) {
+			current.push(line);
+		}
 	}
+
 	return blocks;
 };
 
 /** The projects bd was run in, in call order. */
-const bdProjects = (mac: Machine): string[] => {
+const bdProjects = (mac: Machine): Array<string> => {
 	const projects = logged(mac.logs.bdCwd).trim();
+
 	return projects === "" ? [] : projects.split("\n");
 };
 
 /** The command herdr was asked to run in the new pane. */
-const paneCommandOf = (run: string[]): string => run[3];
+const paneCommandOf = (run: Array<string>): string => run[3];
 
 /**
  * The words of that command, as the pane's shell will read them back. The command is written
  * with printf %q, which escapes a space inside a word as a backslash and wraps awkward text in
  * single quotes.
  */
-const paneWordsOf = (run: string[]): string[] => {
-	const words: string[] = [];
+const paneWordsOf = (run: Array<string>): Array<string> => {
+	const words: Array<string> = [];
 	let word = "";
 	let inWord = false;
 	const command = paneCommandOf(run);
+
 	for (let i = 0; i < command.length; i += 1) {
 		const character = command[i];
+
 		if (character === "\\") {
 			word += command[(i += 1)];
 			inWord = true;
 		} else if (character === "'") {
 			inWord = true;
-			while (i + 1 < command.length && command[i + 1] !== "'") word += command[(i += 1)];
+
+			while (i + 1 < command.length && command[i + 1] !== "'") {
+				word += command[(i += 1)];
+			}
+
 			i += 1;
 		} else if (character === " ") {
-			if (inWord) words.push(word);
+			if (inWord) {
+				words.push(word);
+			}
+
 			word = "";
 			inWord = false;
 		} else {
@@ -364,31 +396,39 @@ const paneWordsOf = (run: string[]): string[] => {
 			inWord = true;
 		}
 	}
-	if (inWord) words.push(word);
+
+	if (inWord) {
+		words.push(word);
+	}
+
 	return words;
 };
 
 /** The viewer a pane runs and the words it is handed, without the `exec` that closes the pane with it. */
-const viewerWordsOf = (run: string[]): string[] => {
+const viewerWordsOf = (run: Array<string>): Array<string> => {
 	const words = paneWordsOf(run);
 	assert.equal(words[0], "exec", `the viewer replaces the pane's shell, so the pane closes with it: ${paneCommandOf(run)}`);
+
 	return words.slice(1);
 };
 
 /** Whether the pane's command runs the named tool, by the name of one of its words. */
-const runsTool = (run: string[], tool: string): boolean => paneWordsOf(run).some((word) => basename(word) === tool);
+const runsTool = (run: Array<string>, tool: string): boolean => paneWordsOf(run).some((word) => basename(word) === tool);
 
 /** The temporary file a pane's viewer opened: the command's last word. */
-const paneFileOf = (run: string[]): string => {
+const paneFileOf = (run: Array<string>): string => {
 	const words = paneWordsOf(run);
-	return words[words.length - 1];
+	const file = words.at(-1);
+	assert.ok(file, `the pane's command ends in the file it opens: ${paneCommandOf(run)}`);
+
+	return file;
 };
 
 /**
  * The click split the clicked pane in the named direction once, and ran one command in the pane
  * that split opened; the calls herdr was given, so a test can read the command that call ran.
  */
-const assertSplit = (mac: Machine, direction: "right" | "down"): string[][] => {
+const assertSplit = (mac: Machine, direction: "right" | "down"): Array<Array<string>> => {
 	const herdr = calls(mac.logs.herdr);
 	assert.deepEqual(
 		herdr[0],
@@ -396,6 +436,7 @@ const assertSplit = (mac: Machine, direction: "right" | "down"): string[][] => {
 		`the clicked pane is split ${direction}`,
 	);
 	assert.equal(herdr.length, 2, "the click splits once and runs one command in the new pane");
+
 	return herdr;
 };
 
@@ -419,13 +460,14 @@ const assertPage = (page: string, issue: string) => {
 };
 
 /** glow renders the page with the plugin's own style, which prints no markdown marker. */
-const assertRenderedWithoutMarkers = (run: string[]) => {
+const assertRenderedWithoutMarkers = (run: Array<string>) => {
 	const words = paneWordsOf(run);
 	const flag = words.indexOf("-s");
 	assert.notEqual(flag, -1, `glow is handed the plugin's own style: ${paneCommandOf(run)}`);
 	const stylePath = words[flag + 1];
 	assert.ok(existsSync(stylePath), `the style glow is handed exists: ${stylePath}`);
 	const style = JSON.parse(readFileSync(stylePath, "utf8"));
+
 	for (const heading of ["h1", "h2", "h3", "h4", "h5", "h6"]) {
 		assert.doesNotMatch(
 			style[heading]?.prefix ?? "",
@@ -433,11 +475,13 @@ const assertRenderedWithoutMarkers = (run: string[]) => {
 			`the style prints no markdown marker before a ${heading} heading: ${JSON.stringify(style[heading])}`,
 		);
 	}
+
 	assert.doesNotMatch(
 		style.hr?.format ?? "",
 		/[-*_]{3}/,
 		`the style draws a rule as a line, not as the markdown that makes one: ${JSON.stringify(style.hr)}`,
 	);
+
 	for (const state of ["ticked", "unticked"]) {
 		const marker = style.task?.[state] ?? "";
 		assert.ok(marker, `the style draws a ${state} task item as a checkbox: ${JSON.stringify(style.task)}`);
@@ -459,7 +503,7 @@ const assertQuietPager = (mac: Machine, index = 0) => {
 };
 
 /** mdd draws and scrolls the page itself, so the pane hands it the page file and nothing else. */
-const assertMddPage = (mac: Machine, run: string[], issue: string, repo: string, index = 0) => {
+const assertMddPage = (mac: Machine, run: Array<string>, issue: string, repo: string, index = 0) => {
 	assert.ok(runsTool(run, "mdd"), `the pane opens mdd: ${paneCommandOf(run)}`);
 	// The pane hands mdd the page file and nothing after it: no style, no pager. The words
 	// before mdd are env's assignment of the pane's EDITOR, which mdd uses for its edit key.
@@ -479,7 +523,7 @@ const assertMddPage = (mac: Machine, run: string[], issue: string, repo: string,
 };
 
 /** glow renders the page with the plugin's style and a quiet less, on a temporary copy of the Bead. */
-const assertGlowPage = (mac: Machine, run: string[], issue: string, repo: string, index = 0) => {
+const assertGlowPage = (mac: Machine, run: Array<string>, issue: string, repo: string, index = 0) => {
 	assert.ok(runsTool(run, "glow"), `the pane opens glow: ${paneCommandOf(run)}`);
 	assert.ok(paneWordsOf(run).includes("-p"), `glow shows the page in its pager, a viewer that cannot write: ${paneCommandOf(run)}`);
 	// glow renders only a file it takes for markdown by its name, and shows any other as text.
@@ -495,6 +539,7 @@ const assertGlowPage = (mac: Machine, run: string[], issue: string, repo: string
 /** One click against a temporary Mac, cleaned up whatever the click did. */
 const withMachine = async (run: (mac: Machine) => Promise<void>, options: { viewers?: Viewers } = {}) => {
 	const mac = makeMachine(options);
+
 	try {
 		await run(mac);
 	} finally {
@@ -506,17 +551,20 @@ const withMachine = async (run: (mac: Machine) => Promise<void>, options: { view
 async function failingBoard() {
 	let requests = 0;
 	let connections = 0;
+
 	const server = createServer((_request, response) => {
 		requests += 1;
 		response.writeHead(500);
 		response.end();
 	});
+
 	server.on("upgrade", (_request, socket) => {
 		connections += 1;
 		socket.destroy();
 	});
 	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 	const { port } = server.address() as AddressInfo;
+
 	return {
 		port,
 		requests: () => requests,
@@ -557,7 +605,8 @@ test("pressing e in the mdd pane opens micro on the Bead's description, not vi a
 		const pageFile = paneFileOf(herdr[1]);
 		const [opened] = calls(mac.logs.micro);
 		assert.ok(opened, "pressing e opens micro");
-		const descriptionFile = opened[opened.length - 1];
+		const descriptionFile = opened.at(-1);
+		assert.ok(descriptionFile, "pressing e gives micro a file to open");
 		assert.notEqual(descriptionFile, pageFile, "micro opens a file of its own, not the page mdd draws");
 		assert.ok(
 			descriptionFile.startsWith(`${mac.temp}/`),
@@ -632,6 +681,7 @@ test("a failed write keeps the edited description in a file the helper names", (
 test("a board link opens the Bead without the board, terminal-browser, the default browser or AppleScript, even when the board would fail", () =>
 	withMachine(async (mac) => {
 		const board = await failingBoard();
+
 		try {
 			const repo = mac.project("factory");
 
@@ -796,6 +846,7 @@ const fileLink = (path: string, fragment = ""): string => `file://${path}${fragm
 const markdownFile = (mac: Machine, text: string): string => {
 	const file = join(mac.project("notes"), "plan.md");
 	writeFileSync(file, text);
+
 	return file;
 };
 
