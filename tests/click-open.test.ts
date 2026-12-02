@@ -36,9 +36,8 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
 
-const plugin = join(dirname(fileURLToPath(import.meta.url)), "..");
+const plugin = join(import.meta.dirname, "..");
 
 /** The link bead-links.ts writes in a Project Manager's reply. */
 const boardLink = (port: number, issue: string, repo: string): string =>
@@ -120,6 +119,41 @@ ${keep(record)}`;
 
 /** A log file's text, where a log never written is no text. */
 const logged = (path: string): string => (existsSync(path) ? readFileSync(path, "utf8") : "");
+
+/** A kept log's pages, cut at the marker each keeping stand-in writes ahead of the block it keeps. */
+const blocks = (path: string): Array<string> => logged(path).split(`${keptMarker}\n`).slice(1);
+
+/** The description bd show's JSON answer carries for one Bead, decoded at the boundary into the string the tests read. */
+const beadDescription = (stdout: string): string => {
+	const parsed: unknown = JSON.parse(stdout);
+	const entry: unknown = Array.isArray(parsed) ? parsed[0] : parsed;
+
+	// The boxed lookup fails clearly on JSON that is not an object instead of throwing; the bare
+	// one narrows the entry for the description below. A description held as anything but a string
+	// primitive fails String(entry) === entry, without a typeof check.
+	if (
+		entry === null ||
+		!("description" in Object(entry)) ||
+		!("description" in entry) ||
+		entry.description !== String(entry.description)
+	) {
+		assert.fail(`bd show prints the Bead as JSON with a string description: ${stdout}`);
+	}
+
+	return String(entry.description);
+};
+
+/** The test board's port once it listens, read off the TCP address the click reaches. */
+const boardPort = (address: string | AddressInfo | null): number => {
+	// The boxed lookup fails clearly on a pipe path instead of throwing; the bare one narrows the address for the port below.
+	if (address === null || !("port" in Object(address)) || !("port" in address)) {
+		assert.fail(`the test board listens on a TCP port, not ${JSON.stringify(address)}`);
+	}
+
+	const { port } = address;
+
+	return port;
+};
 
 /** One temporary Mac with the named viewers installed, and stand-ins for herdr, bd, the viewers and the rest. */
 const makeMachine = (options: { viewers?: Viewers } = {}): Machine => {
@@ -317,13 +351,11 @@ if [ -f '${fixtures.edit}' ]; then cat '${fixtures.edit}' > "$last"; fi`,
 		delete calledWith.BEADS_DIR;
 		const answer = spawnSync(join(bin, "bd"), ["show", issue, "--json"], { cwd: repo, env: calledWith, encoding: "utf8" });
 		assert.equal(answer.status, 0, `bd show succeeds in the fixture: ${answer.stderr}`);
-		const parsed = JSON.parse(answer.stdout);
 
-		return (Array.isArray(parsed) ? parsed[0] : parsed).description;
+		return beadDescription(answer.stdout);
 	};
 
 	const temps = () => readdirSync(temp);
-	const blocks = (path: string) => logged(path).split(`${keptMarker}\n`).slice(1);
 	const mddPages = () => blocks(fixtures.mddPages);
 	const glowPages = () => blocks(fixtures.glowPages);
 	const microPages = () => blocks(fixtures.microPages);
@@ -562,8 +594,11 @@ async function failingBoard() {
 		connections += 1;
 		socket.destroy();
 	});
-	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-	const { port } = server.address() as AddressInfo;
+	await new Promise<void>((resolve) => {
+		server.listen(0, "127.0.0.1", resolve);
+	});
+	const address = server.address();
+	const port = boardPort(address);
 
 	return {
 		port,
@@ -577,7 +612,8 @@ async function failingBoard() {
 	};
 }
 
-test("a board link splits the clicked pane to the right and opens mdd on the Bead's page, with no pager and no glow style", () =>
+// node:test's test() returns a promise the runner itself awaits and reports, so each call is marked void.
+void test("a board link splits the clicked pane to the right and opens mdd on the Bead's page, with no pager and no glow style", () =>
 	withMachine(async (mac) => {
 		const repo = mac.project("factory");
 
@@ -593,7 +629,7 @@ test("a board link splits the clicked pane to the right and opens mdd on the Bea
 		assert.deepEqual(calls(mac.logs.glow), [], "glow is not started when mdd is installed");
 	}));
 
-test("pressing e in the mdd pane opens micro on the Bead's description, not vi and not the page file", () =>
+void test("pressing e in the mdd pane opens micro on the Bead's description, not vi and not the page file", () =>
 	withMachine(async (mac) => {
 		const repo = mac.project("factory");
 		mac.pressE();
@@ -620,7 +656,7 @@ test("pressing e in the mdd pane opens micro on the Bead's description, not vi a
 		);
 	}));
 
-test("saving a changed description in micro writes it to the Bead, and the mddog page shows the new text", () =>
+void test("saving a changed description in micro writes it to the Bead, and the mddog page shows the new text", () =>
 	withMachine(async (mac) => {
 		const repo = mac.project("factory");
 		const changed = "A rewritten description.\n\n- with a new list item";
@@ -639,7 +675,7 @@ test("saving a changed description in micro writes it to the Bead, and the mddog
 		);
 	}));
 
-test("quitting micro without a change writes nothing to the Bead", () =>
+void test("quitting micro without a change writes nothing to the Bead", () =>
 	withMachine(async (mac) => {
 		const repo = mac.project("factory");
 		mac.pressE();
@@ -659,7 +695,7 @@ test("quitting micro without a change writes nothing to the Bead", () =>
 		);
 	}));
 
-test("a failed write keeps the edited description in a file the helper names", () =>
+void test("a failed write keeps the edited description in a file the helper names", () =>
 	withMachine(async (mac) => {
 		const repo = mac.project("factory");
 		const edited = "Text that could not be saved.\n\n- keep me";
@@ -678,7 +714,7 @@ test("a failed write keeps the edited description in a file the helper names", (
 		assert.ok(pages[1].includes(named), `the redrawn page names the file that kept the text: ${pages[1]}`);
 	}));
 
-test("a board link opens the Bead without the board, terminal-browser, the default browser or AppleScript, even when the board would fail", () =>
+void test("a board link opens the Bead without the board, terminal-browser, the default browser or AppleScript, even when the board would fail", () =>
 	withMachine(async (mac) => {
 		const board = await failingBoard();
 
@@ -699,7 +735,7 @@ test("a board link opens the Bead without the board, terminal-browser, the defau
 		}
 	}));
 
-test("a second Ctrl-click opens another pane, with that link's Bead in that link's project", () =>
+void test("a second Ctrl-click opens another pane, with that link's Bead in that link's project", () =>
 	withMachine(async (mac) => {
 		const factory = mac.project("factory");
 		const personal = mac.project("personal");
@@ -743,7 +779,7 @@ const assertPlaceholdersKept = (page: string, viewer: string) => {
 	);
 };
 
-test("a placeholder in angle brackets reaches mdd as the text mddog draws, not as an HTML tag it drops", () =>
+void test("a placeholder in angle brackets reaches mdd as the text mddog draws, not as an HTML tag it drops", () =>
 	withMachine(async (mac) => {
 		const repo = mac.project("factory");
 		mac.describe(placeholders);
@@ -756,7 +792,7 @@ test("a placeholder in angle brackets reaches mdd as the text mddog draws, not a
 		assertPlaceholdersKept(mac.mddPages()[0], "mddog");
 	}));
 
-test("a Mac without mdd renders the Bead with glow and its quiet pager, in a split to the right, as before", () =>
+void test("a Mac without mdd renders the Bead with glow and its quiet pager, in a split to the right, as before", () =>
 	withMachine(
 		async (mac) => {
 			const repo = mac.project("factory");
@@ -771,7 +807,7 @@ test("a Mac without mdd renders the Bead with glow and its quiet pager, in a spl
 		{ viewers: "glow" },
 	));
 
-test("a placeholder in angle brackets reaches glow as text it shows, not as HTML it drops", () =>
+void test("a placeholder in angle brackets reaches glow as text it shows, not as HTML it drops", () =>
 	withMachine(
 		async (mac) => {
 			const repo = mac.project("factory");
@@ -786,7 +822,7 @@ test("a placeholder in angle brackets reaches glow as text it shows, not as HTML
 		{ viewers: "glow" },
 	));
 
-test("a Mac without either viewer shows the placeholders as written, with no backslash added", () =>
+void test("a Mac without either viewer shows the placeholders as written, with no backslash added", () =>
 	withMachine(
 		async (mac) => {
 			const repo = mac.project("factory");
@@ -801,7 +837,7 @@ test("a Mac without either viewer shows the placeholders as written, with no bac
 		{ viewers: "none" },
 	));
 
-test("a board link whose Bead bd cannot show opens no pane, and the click says why", () =>
+void test("a board link whose Bead bd cannot show opens no pane, and the click says why", () =>
 	withMachine(async (mac) => {
 		const repo = mac.project("factory");
 		mac.failBd();
@@ -816,7 +852,7 @@ test("a board link whose Bead bd cannot show opens no pane, and the click says w
 		assert.deepEqual(mac.temps(), [], "the click's temporary folder is cleaned up");
 	}));
 
-test("a Mac without mdd or glow opens the Bead as text below the clicked pane, read-only, never an empty pane", () =>
+void test("a Mac without mdd or glow opens the Bead as text below the clicked pane, read-only, never an empty pane", () =>
 	withMachine(
 		async (mac) => {
 			const repo = mac.project("factory");
@@ -850,7 +886,7 @@ const markdownFile = (mac: Machine, text: string): string => {
 	return file;
 };
 
-test("a Ctrl-clicked Markdown file opens mdd on the file itself in a split to the right, with micro as its editor", () =>
+void test("a Ctrl-clicked Markdown file opens mdd on the file itself in a split to the right, with micro as its editor", () =>
 	withMachine(async (mac) => {
 		const text = "# Plan\n\nA fixture plan.\n";
 		const file = markdownFile(mac, text);
@@ -871,7 +907,7 @@ test("a Ctrl-clicked Markdown file opens mdd on the file itself in a split to th
 		assert.deepEqual(calls(mac.logs.glow), [], "glow is not started when mdd is installed");
 	}));
 
-test("pressing e on a Markdown file opens micro on that file, and quitting micro redraws it with the saved change", () =>
+void test("pressing e on a Markdown file opens micro on that file, and quitting micro redraws it with the saved change", () =>
 	withMachine(async (mac) => {
 		const file = markdownFile(mac, "# Plan\n\nA fixture plan.\n");
 		const changed = "# Plan\n\nA revised plan.\n";
@@ -889,7 +925,7 @@ test("pressing e on a Markdown file opens micro on that file, and quitting micro
 		assert.equal(pages[1], changed, "the redrawn page shows the saved change");
 	}));
 
-test("a Ctrl-clicked Markdown file opens glow with the plugin's style and quiet pager on the file, when mdd is missing", () =>
+void test("a Ctrl-clicked Markdown file opens glow with the plugin's style and quiet pager on the file, when mdd is missing", () =>
 	withMachine(
 		async (mac) => {
 			const text = "# Plan\n\nA fixture plan.\n";
@@ -909,7 +945,7 @@ test("a Ctrl-clicked Markdown file opens glow with the plugin's style and quiet 
 		{ viewers: "glow" },
 	));
 
-test("a Ctrl-clicked Markdown file opens in micro at its line, in a split to the right, when neither viewer is installed", () =>
+void test("a Ctrl-clicked Markdown file opens in micro at its line, in a split to the right, when neither viewer is installed", () =>
 	withMachine(
 		async (mac) => {
 			const file = markdownFile(mac, "# Plan\n\nA fixture plan.\n");
@@ -923,7 +959,7 @@ test("a Ctrl-clicked Markdown file opens in micro at its line, in a split to the
 		{ viewers: "none" },
 	));
 
-test("a rendered Markdown file drops the #L line suffix, since mddog cannot jump to a line", () =>
+void test("a rendered Markdown file drops the #L line suffix, since mddog cannot jump to a line", () =>
 	withMachine(async (mac) => {
 		const file = markdownFile(mac, "# Plan\n\nA fixture plan.\n");
 
@@ -935,7 +971,7 @@ test("a rendered Markdown file drops the #L line suffix, since mddog cannot jump
 		assert.ok(runsTool(herdr[1], "mdd"), `the pane opens mdd: ${paneCommandOf(herdr[1])}`);
 	}));
 
-test("a Ctrl-clicked file that is not Markdown opens in micro at its line, even when mdd is installed", () =>
+void test("a Ctrl-clicked file that is not Markdown opens in micro at its line, even when mdd is installed", () =>
 	withMachine(async (mac) => {
 		const file = join(mac.project("notes"), "notes.txt");
 		writeFileSync(file, "plain text\n");
