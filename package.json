@@ -1,5 +1,16 @@
 {
   "name": "herdr-click-open",
   "private": true,
-  "scripts": { "test": "node --experimental-strip-types --no-warnings --test tests/*.test.ts" }
+  "type": "module",
+  "scripts": {
+    "test": "node --experimental-strip-types --no-warnings --test tests/*.test.ts",
+    "lint": "oxlint ."
+  },
+  "devDependencies": {
+    "@cloudflare/oxlint-config": "0.2.0",
+    "@oxlint/plugins": "1.94.0",
+    "@types/node": "22.20.7",
+    "oxlint": "1.94.0",
+    "tsrs": "7.1.0-beta.tsrs8"
+  }
 }
